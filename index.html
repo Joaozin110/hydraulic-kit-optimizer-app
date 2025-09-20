@@ -1,0 +1,1315 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Otimizador de Cortes Hidráulicos</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Font Awesome CDN -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <style>
+        /* Custom styles if needed */
+        body { margin: 0; overflow: hidden; }
+        #app-container { display: flex; height: 100vh; }
+        #left-panel, #right-panel { width: 25%; background-color: #f0f0f0; padding: 1rem; overflow-y: auto; }
+        #main-canvas-area { flex-grow: 1; background-color: #ffffff; position: relative; }
+        #canvas-grid { background-image: linear-gradient(0deg, transparent 24%, rgba(0, 0, 0, .1) 25%, rgba(0, 0, 0, .1) 26%, transparent 27%, transparent 74%, rgba(0, 0, 0, .1) 75%, rgba(0, 0, 0, .1) 76%, transparent 77%, transparent), linear-gradient(90deg, transparent 24%, rgba(0, 0, 0, .1) 25%, rgba(0, 0, 0, .1) 26%, transparent 27%, transparent 74%, rgba(0, 0, 0, .1) 75%, rgba(0, 0, 0, .1) 76%, transparent 77%, transparent); background-size: 50px 50px; width: 100%; height: 100%; position: absolute; top: 0; left: 0; }
+        svg { width: 100%; height: 100%; }
+        .draggable-piece {
+            cursor: grab;
+            touch-action: none; /* Disable default touch actions for better drag experience */
+        }
+        .selected-piece {
+            outline: 2px solid blue;
+            outline-offset: 2px;
+        }
+        .snap-point {
+            fill: red;
+            r: 3;
+            opacity: 0;
+        }
+        .snap-point.active {
+            opacity: 1;
+        }
+        #conference-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.5);
+            color: white;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 2rem;
+            z-index: 20;
+            pointer-events: none; /* Allow clicks to pass through when not active */
+            opacity: 0;
+            transition: opacity 0.3s ease-in-out;
+        }
+        #conference-overlay.active {
+            opacity: 1;
+            pointer-events: all;
+        }
+        #conference-progress-bar-container {
+            width: 80%;
+            background-color: #ddd;
+            border-radius: 5px;
+            overflow: hidden;
+            margin-top: 1rem;
+        }
+        #conference-progress-bar {
+            height: 20px;
+            width: 0%;
+            background-color: #4CAF50;
+            text-align: center;
+            line-height: 20px;
+            color: white;
+        }
+        @media print {
+            body * {
+                visibility: hidden;
+            }
+            #print-area, #print-area * {
+                visibility: visible;
+            }
+            #print-area {
+                position: absolute;
+                left: 0;
+                top: 0;
+                width: 100%;
+                height: 100%;
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                justify-content: flex-start;
+            }
+            #print-area h1, #print-area h2, #print-area h3 {
+                color: black;
+            }
+            #print-area #print-canvas-container {
+                width: 80%;
+                height: 60vh;
+                border: 1px solid black;
+                margin-top: 20px;
+            }
+            #print-area #print-material-list {
+                width: 80%;
+                margin-top: 20px;
+                border: 1px solid black;
+                padding: 10px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div id="app-container" class="flex flex-col h-screen">
+        <!-- Header -->
+        <header class="bg-gray-800 text-white p-4 flex justify-between items-center">
+            <h1 class="text-xl font-bold">Otimizador de Cortes Hidráulicos</h1>
+            <div class="flex items-center space-x-4">
+                <label for="obra-select" class="text-sm">Obra Ativa:</label>
+                <select id="obra-select" class="bg-gray-700 text-white p-1 rounded">
+                    <!-- Options will be loaded by JS -->
+                </select>
+                <button id="new-obra-btn" class="bg-blue-500 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded"><i class="fas fa-plus"></i> Nova Obra</button>
+                <button id="import-btn" class="bg-green-500 hover:bg-green-700 text-white font-bold py-2 px-4 rounded"><i class="fas fa-file-import"></i> Importar</button>
+                <button id="export-btn" class="bg-red-500 hover:bg-red-700 text-white font-bold py-2 px-4 rounded"><i class="fas fa-file-export"></i> Exportar</button>
+            </div>
+        </header>
+
+        <!-- Main Content Area -->
+        <div class="flex flex-1">
+            <!-- Left Panel (Library) -->
+            <aside id="left-panel" class="w-1/4 bg-gray-100 p-4 overflow-y-auto">
+                <h2 class="text-lg font-semibold mb-4">Biblioteca de Peças</h2>
+                
+                <section class="mb-6">
+                    <h3 class="text-md font-medium mb-2">Peças Individuais</h3>
+                    <div id="individual-parts-grid" class="grid grid-cols-2 gap-4">
+                        <!-- Peças individuais serão carregadas aqui -->
+                    </div>
+                </section>
+
+                <section>
+                    <h3 class="text-md font-medium mb-2">Unidades de Peça (Kits)</h3>
+                    <div id="kit-parts-grid" class="grid grid-cols-2 gap-4">
+                        <!-- Kits salvos serão carregados aqui -->
+                    </div>
+                    <div class="mt-4">
+                        <input type="text" id="kit-name-input" placeholder="Nome do Kit" class="w-full p-2 border rounded mb-2">
+                        <button id="save-kit-btn" class="bg-purple-500 hover:bg-purple-700 text-white font-bold py-2 px-4 rounded w-full"><i class="fas fa-save"></i> Salvar Kit</button>
+                    </div>
+                </section>
+            </aside>
+
+            <!-- Main Canvas Area -->
+            <main id="main-canvas-area" class="flex-1 bg-white relative border-l border-r border-gray-300">
+                <div id="canvas-toolbar" class="absolute top-0 left-0 right-0 bg-gray-200 p-2 flex justify-center space-x-2 z-10">
+                    <button id="cotar-btn" class="bg-gray-300 hover:bg-gray-400 text-gray-800 font-bold py-1 px-3 rounded text-sm"><i class="fas fa-ruler"></i> Cota</button>
+                    <button id="group-btn" class="bg-gray-300 hover:bg-gray-400 text-gray-800 font-bold py-1 px-3 rounded text-sm"><i class="fas fa-object-group"></i> Agrupar</button>
+                    <button id="ungroup-btn" class="bg-gray-300 hover:bg-gray-400 text-gray-800 font-bold py-1 px-3 rounded text-sm"><i class="fas fa-object-ungroup"></i> Desagrupar</button>
+                    <!-- Outras ferramentas aqui -->
+                </div>
+                <div id="canvas-grid"></div>
+                <svg id="assembly-canvas" class="relative z-0"></svg>
+                <div id="conference-overlay" class="flex-col">
+                    <p>Modo de Conferência Ativo</p>
+                    <div id="conference-progress-bar-container">
+                        <div id="conference-progress-bar">0%</div>
+                    </div>
+                    <p id="conference-status-text" class="mt-2"></p>
+                    <button id="finalize-conference-btn" class="mt-4 bg-blue-500 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded"><i class="fas fa-check"></i> Finalizar Conferência e Deduzir Estoque</button>
+                </div>
+            </main>
+
+            <!-- Right Panel (Controls and Info) -->
+            <aside id="right-panel" class="w-1/4 bg-gray-100 p-4 overflow-y-auto">
+                <h2 class="text-lg font-semibold mb-4">Controles e Informações</h2>
+                
+                <section class="mb-6">
+                    <h3 class="text-md font-medium mb-2">Controle do Projeto</h3>
+                    <label for="pavimento-select" class="block text-sm font-medium text-gray-700">Pavimento:</label>
+                    <select id="pavimento-select" class="mt-1 block w-full p-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500">
+                        <option value="terreo">Térreo</option>
+                        <option value="tipo">Tipo</option>
+                    </select>
+                    <div class="mt-4">
+                        <label class="inline-flex items-center">
+                            <input type="checkbox" id="sistema-pluvial-checkbox" class="form-checkbox">
+                            <span class="ml-2 text-sm text-gray-700">Sistema Pluvial</span>
+                        </label>
+                    </div>
+                    <button id="load-project-btn" class="mt-4 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded w-full"><i class="fas fa-folder-open"></i> Carregar Projeto</button>
+                </section>
+
+                <section class="mb-6">
+                    <h3 class="text-md font-medium mb-2">Lista de Materiais</h3>
+                    <ul id="material-list" class="bg-white p-3 rounded shadow">
+                        <!-- Material list will be rendered here -->
+                    </ul>
+                </section>
+
+                <section class="mb-6">
+                    <h3 class="text-md font-medium mb-2">Ações</h3>
+                    <button id="manage-inventory-btn" class="bg-yellow-500 hover:bg-yellow-700 text-white font-bold py-2 px-4 rounded w-full mb-2"><i class="fas fa-warehouse"></i> Gerenciar Inventário</button>
+                    <button id="reports-btn" class="bg-teal-500 hover:bg-teal-700 text-white font-bold py-2 px-4 rounded w-full mb-2"><i class="fas fa-chart-bar"></i> Relatórios</button>
+                    <button id="print-project-btn" class="bg-indigo-500 hover:bg-indigo-700 text-white font-bold py-2 px-4 rounded w-full"><i class="fas fa-print"></i> Imprimir Projeto</button>
+                </section>
+
+                <section>
+                    <h3 class="text-md font-medium mb-2">Controles de Conferência</h3>
+                    <button id="toggle-conference-mode-btn" class="bg-green-500 hover:bg-green-700 text-white font-bold py-2 px-4 rounded w-full"><i class="fas fa-check-circle"></i> Iniciar Conferência</button>
+                </section>
+            </aside>
+        </div>
+    </div>
+
+    <!-- Inventory Management Modal -->
+    <div id="inventory-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full hidden">
+        <div class="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
+            <h3 class="text-lg font-bold mb-4">Gerenciar Inventário</h3>
+            <div id="inventory-list-modal">
+                <!-- Inventory items will be loaded here -->
+            </div>
+            <div class="flex justify-end mt-4">
+                <button id="save-inventory-btn" class="bg-blue-500 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded mr-2">Salvar Inventário</button>
+                <button id="close-inventory-modal-btn" class="bg-gray-300 hover:bg-gray-400 text-gray-800 font-bold py-2 px-4 rounded">Fechar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Reports Modal -->
+    <div id="reports-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full hidden">
+        <div class="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
+            <h3 class="text-lg font-bold mb-4">Relatório de Inventário</h3>
+            <div id="reports-content">
+                <!-- Reports will be loaded here -->
+            </div>
+            <div class="flex justify-end mt-4">
+                <button id="close-reports-modal-btn" class="bg-gray-300 hover:bg-gray-400 text-gray-800 font-bold py-2 px-4 rounded">Fechar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Import Modal -->
+    <div id="import-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full hidden">
+        <div class="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
+            <h3 class="text-lg font-bold mb-4">Importar Dados</h3>
+            <input type="file" id="import-file-input" accept=".json" class="mb-4">
+            <div class="flex items-center mb-4">
+                <input type="checkbox" id="merge-import-checkbox" class="mr-2">
+                <label for="merge-import-checkbox">Mesclar com dados existentes (se desmarcado, substituirá tudo)</label>
+            </div>
+            <div class="flex justify-end mt-4">
+                <button id="confirm-import-btn" class="bg-blue-500 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded mr-2">Importar</button>
+                <button id="close-import-modal-btn" class="bg-gray-300 hover:bg-gray-400 text-gray-800 font-bold py-2 px-4 rounded">Fechar</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="print-area" style="display:none;">
+        <h1>Relatório de Projeto</h1>
+        <h2 id="print-obra-name"></h2>
+        <h3 id="print-project-name"></h3>
+        <div id="print-canvas-container" style="width: 800px; height: 600px; border: 1px solid black;"></div>
+        <h3>Lista de Materiais</h3>
+        <ul id="print-material-list"></ul>
+    </div>
+
+    <script>
+        // Data Structures
+        let appData = {
+            currentObraId: null,
+            obras: {},
+            pecasIndividuais: [
+                { id: 'joelho90-100', name: 'Joelho 90° 100mm', sku: 'J90-100', imageUrl: 'https://via.placeholder.com/50', width: 50, height: 50, snapPoints: [{x: 0, y: 25}, {x: 50, y: 25}, {x: 25, y: 0}, {x: 25, y: 50}], svg: '<g><defs><linearGradient id="gradJoelho90" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:#A0A0A0;stop-opacity:1" /><stop offset="100%" style="stop-color:#606060;stop-opacity:1" /></linearGradient></defs><path d="M0 25 A 25 25 0 0 1 25 0 L 25 0 A 25 25 0 0 1 50 25 L 50 25 A 25 25 0 0 1 25 50 L 25 50 A 25 25 0 0 1 0 25 Z" fill="url(#gradJoelho90)" stroke="#404040" stroke-width="2" /><circle cx="25" cy="25" r="5" fill="#FFFFFF" /></g>' },
+                { id: 'joelho45-100', name: 'Joelho 45° 100mm', sku: 'J45-100', imageUrl: 'https://via.placeholder.com/50', width: 50, height: 50, snapPoints: [{x: 0, y: 25}, {x: 50, y: 25}, {x: 25, y: 0}, {x: 25, y: 50}], svg: '<g><defs><linearGradient id="gradJoelho45" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:#A0A0A0;stop-opacity:1" /><stop offset="100%" style="stop-color:#606060;stop-opacity:1" /></linearGradient></defs><path d="M0 25 L 25 0 L 50 25 L 25 50 Z" fill="url(#gradJoelho45)" stroke="#404040" stroke-width="2" /><circle cx="25" cy="25" r="5" fill="#FFFFFF" /></g>' },
+                { id: 'tee-100', name: 'Tê 100mm', sku: 'T-100', imageUrl: 'https://via.placeholder.com/50', width: 60, height: 60, snapPoints: [{x: 0, y: 30}, {x: 60, y: 30}, {x: 30, y: 0}, {x: 30, y: 60}], svg: '<g><defs><linearGradient id="gradTee" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:#A0A0A0;stop-opacity:1" /><stop offset="100%" style="stop-color:#606060;stop-opacity:1" /></linearGradient></defs><path d="M 0 30 A 30 30 0 0 1 30 0 L 30 0 A 30 30 0 0 1 60 30 L 60 30 A 30 30 0 0 1 30 60 L 30 60 A 30 30 0 0 1 0 30 Z" fill="url(#gradTee)" stroke="#404040" stroke-width="2" /><path d="M 30 0 V 60" fill="none" stroke="#404040" stroke-width="2" /><circle cx="30" cy="30" r="5" fill="#FFFFFF" /></g>' },
+                { id: 'luva-100', name: 'Luva 100mm', sku: 'L-100', imageUrl: 'https://via.placeholder.com/50', width: 40, height: 40, snapPoints: [{x: 0, y: 20}, {x: 40, y: 20}, {x: 20, y: 0}, {x: 20, y: 40}], svg: '<g><defs><linearGradient id="gradLuva" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:#A0A0A0;stop-opacity:1" /><stop offset="100%" style="stop-color:#606060;stop-opacity:1" /></linearGradient></defs><rect x="0" y="10" width="40" height="20" rx="5" ry="5" fill="url(#gradLuva)" stroke="#404040" stroke-width="2" /></g>' },
+                { id: 'cap-100', name: 'Cap 100mm', sku: 'C-100', imageUrl: 'https://via.placeholder.com/50', width: 30, height: 30, snapPoints: [{x: 0, y: 15}, {x: 30, y: 15}, {x: 15, y: 0}, {x: 15, y: 30}], svg: '<g><defs><linearGradient id="gradCap" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:#A0A0A0;stop-opacity:1" /><stop offset="100%" style="stop-color:#606060;stop-opacity:1" /></linearGradient></defs><circle cx="15" cy="15" r="14" fill="url(#gradCap)" stroke="#404040" stroke-width="2" /></g>' },
+                { id: 'reducao-100-50', name: 'Redução 100-50mm', sku: 'R-100-50', imageUrl: 'https://via.placeholder.com/50', width: 50, height: 50, snapPoints: [{x: 0, y: 25}, {x: 50, y: 25}, {x: 25, y: 0}, {x: 25, y: 50}], svg: '<g><defs><linearGradient id="gradReducao" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:#A0A0A0;stop-opacity:1" /><stop offset="100%" style="stop-color:#606060;stop-opacity:1" /></linearGradient></defs><path d="M 0 12.5 L 50 0 L 50 50 L 0 37.5 Z" fill="url(#gradReducao)" stroke="#404040" stroke-width="2" /></g>' },
+                { id: 'caixa-sifonada-100', name: 'Caixa Sifonada 100mm', sku: 'CS-100', imageUrl: 'https://via.placeholder.com/50', width: 70, height: 70, snapPoints: [{x: 0, y: 35}, {x: 70, y: 35}, {x: 35, y: 0}, {x: 35, y: 70}], svg: '<g><defs><linearGradient id="gradCaixa" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:#A0A0A0;stop-opacity:1" /><stop offset="100%" style="stop-color:#606060;stop-opacity:1" /></linearGradient></defs><rect x="0" y="0" width="70" height="70" rx="10" ry="10" fill="url(#gradCaixa)" stroke="#404040" stroke-width="2" /><rect x="10" y="10" width="50" height="50" rx="5" ry="5" fill="#E0E0E0" stroke="#404040" stroke-width="1" /></g>' },
+                { id: 'tubo100', name: 'Tubo 100mm', sku: 'T100', imageUrl: 'https://via.placeholder.com/50', width: 100, height: 50, snapPoints: [{x: 0, y: 25}, {x: 100, y: 25}, {x: 50, y: 0}, {x: 50, y: 50}], svg: '<g><defs><linearGradient id="gradTubo" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:#A0A0A0;stop-opacity:1" /><stop offset="100%" style="stop-color:#606060;stop-opacity:1" /></linearGradient></defs><rect x="0" y="15" width="100" height="20" fill="url(#gradTubo)" stroke="#404040" stroke-width="2" /></g>' },
+                { id: 'tubo50', name: 'Tubo 50mm', sku: 'T50', imageUrl: 'https://via.placeholder.com/50', width: 100, height: 50, snapPoints: [{x: 0, y: 25}, {x: 100, y: 25}, {x: 50, y: 0}, {x: 50, y: 50}], svg: '<g><defs><linearGradient id="gradTubo" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:#A0A0A0;stop-opacity:1" /><stop offset="100%" style="stop-color:#606060;stop-opacity:1" /></linearGradient></defs><rect x="0" y="20" width="100" height="10" fill="url(#gradTubo)" stroke="#404040" stroke-width="2" /></g>' },
+                { id: 'tubo40', name: 'Tubo 40mm', sku: 'T40', imageUrl: 'https://via.placeholder.com/50', width: 100, height: 50, snapPoints: [{x: 0, y: 25}, {x: 100, y: 25}, {x: 50, y: 0}, {x: 50, y: 50}], svg: '<g><defs><linearGradient id="gradTubo" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:#A0A0A0;stop-opacity:1" /><stop offset="100%" style="stop-color:#606060;stop-opacity:1" /></linearGradient></defs><rect x="0" y="22" width="100" height="6" fill="url(#gradTubo)" stroke="#404040" stroke-width="2" /></g>' },
+                { id: 'joelho90-50', name: 'Joelho 90° 50mm', sku: 'J90-50', imageUrl: 'https://via.placeholder.com/50', width: 40, height: 40, snapPoints: [{x: 0, y: 20}, {x: 40, y: 20}, {x: 20, y: 0}, {x: 20, y: 40}], svg: '<g><defs><linearGradient id="gradJoelho90" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:#A0A0A0;stop-opacity:1" /><stop offset="100%" style="stop-color:#606060;stop-opacity:1" /></linearGradient></defs><path d="M0 20 A 20 20 0 0 1 20 0 L 20 0 A 20 20 0 0 1 40 20 L 40 20 A 20 20 0 0 1 20 40 L 20 40 A 20 20 0 0 1 0 20 Z" fill="url(#gradJoelho90)" stroke="#404040" stroke-width="2" /><circle cx="20" cy="20" r="4" fill="#FFFFFF" /></g>' },
+                { id: 'joelho45-50', name: 'Joelho 45° 50mm', sku: 'J45-50', imageUrl: 'https://via.placeholder.com/50', width: 40, height: 40, snapPoints: [{x: 0, y: 20}, {x: 40, y: 20}, {x: 20, y: 0}, {x: 20, y: 40}], svg: '<g><defs><linearGradient id="gradJoelho45" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:#A0A0A0;stop-opacity:1" /><stop offset="100%" style="stop-color:#606060;stop-opacity:1" /></linearGradient></defs><path d="M0 20 L 20 0 L 40 20 L 20 40 Z" fill="url(#gradJoelho45)" stroke="#404040" stroke-width="2" /><circle cx="20" cy="20" r="4" fill="#FFFFFF" /></g>' },
+                { id: 'tee-50', name: 'Tê 50mm', sku: 'T-50', imageUrl: 'https://via.placeholder.com/50', width: 50, height: 50, snapPoints: [{x: 0, y: 25}, {x: 50, y: 25}, {x: 25, y: 0}, {x: 25, y: 50}], svg: '<g><defs><linearGradient id="gradTee" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:#A0A0A0;stop-opacity:1" /><stop offset="100%" style="stop-color:#606060;stop-opacity:1" /></linearGradient></defs><path d="M 0 25 A 25 25 0 0 1 25 0 L 25 0 A 25 25 0 0 1 50 25 L 50 25 A 25 25 0 0 1 25 50 L 25 50 A 25 25 0 0 1 0 25 Z" fill="url(#gradTee)" stroke="#404040" stroke-width="2" /><path d="M 25 0 V 50" fill="none" stroke="#404040" stroke-width="2" /><circle cx="25" cy="25" r="4" fill="#FFFFFF" /></g>' },
+                { id: 'luva-50', name: 'Luva 50mm', sku: 'L-50', imageUrl: 'https://via.placeholder.com/50', width: 30, height: 30, snapPoints: [{x: 0, y: 15}, {x: 30, y: 15}, {x: 15, y: 0}, {x: 15, y: 30}], svg: '<g><defs><linearGradient id="gradLuva" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:#A0A0A0;stop-opacity:1" /><stop offset="100%" style="stop-color:#606060;stop-opacity:1" /></linearGradient></defs><rect x="0" y="7.5" width="30" height="15" rx="4" ry="4" fill="url(#gradLuva)" stroke="#404040" stroke-width="2" /></g>' },
+                { id: 'cap-50', name: 'Cap 50mm', sku: 'C-50', imageUrl: 'https://via.placeholder.com/50', width: 25, height: 25, snapPoints: [{x: 0, y: 12.5}, {x: 25, y: 12.5}, {x: 12.5, y: 0}, {x: 12.5, y: 25}], svg: '<g><defs><linearGradient id="gradCap" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:#A0A0A0;stop-opacity:1" /><stop offset="100%" style="stop-color:#606060;stop-opacity:1" /></linearGradient></defs><circle cx="12.5" cy="12.5" r="12" fill="url(#gradCap)" stroke="#404040" stroke-width="2" /></g>' },
+                { id: 'reducao-50-40', name: 'Redução 50-40mm', sku: 'R-50-40', imageUrl: 'https://via.placeholder.com/50', width: 40, height: 40, snapPoints: [{x: 0, y: 20}, {x: 40, y: 20}, {x: 20, y: 0}, {x: 20, y: 40}], svg: '<g><defs><linearGradient id="gradReducao" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:#A0A0A0;stop-opacity:1" /><stop offset="100%" style="stop-color:#606060;stop-opacity:1" /></linearGradient></defs><path d="M 0 15 L 40 0 L 40 40 L 0 25 Z" fill="url(#gradReducao)" stroke="#404040" stroke-width="2" /></g>' },
+                { id: 'joelho90-40', name: 'Joelho 90° 40mm', sku: 'J90-40', imageUrl: 'https://via.placeholder.com/50', width: 35, height: 35, snapPoints: [{x: 0, y: 17.5}, {x: 35, y: 17.5}, {x: 17.5, y: 0}, {x: 17.5, y: 35}], svg: '<g><defs><linearGradient id="gradJoelho90" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:#A0A0A0;stop-opacity:1" /><stop offset="100%" style="stop-color:#606060;stop-opacity:1" /></linearGradient></defs><path d="M0 17.5 A 17.5 17.5 0 0 1 17.5 0 L 17.5 0 A 17.5 17.5 0 0 1 35 17.5 L 35 17.5 A 17.5 17.5 0 0 1 17.5 35 L 17.5 35 A 17.5 17.5 0 0 1 0 17.5 Z" fill="url(#gradJoelho90)" stroke="#404040" stroke-width="2" /><circle cx="17.5" cy="17.5" r="3.5" fill="#FFFFFF" /></g>' },
+                { id: 'joelho45-40', name: 'Joelho 45° 40mm', sku: 'J45-40', imageUrl: 'https://via.placeholder.com/50', width: 35, height: 35, snapPoints: [{x: 0, y: 17.5}, {x: 35, y: 17.5}, {x: 17.5, y: 0}, {x: 17.5, y: 35}], svg: '<g><defs><linearGradient id="gradJoelho45" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:#A0A0A0;stop-opacity:1" /><stop offset="100%" style="stop-color:#606060;stop-opacity:1" /></linearGradient></defs><path d="M0 17.5 L 17.5 0 L 35 17.5 L 17.5 35 Z" fill="url(#gradJoelho45)" stroke="#404040" stroke-width="2" /><circle cx="17.5" cy="17.5" r="3.5" fill="#FFFFFF" /></g>' },
+                { id: 'tee-40', name: 'Tê 40mm', sku: 'T-40', imageUrl: 'https://via.placeholder.com/50', width: 45, height: 45, snapPoints: [{x: 0, y: 22.5}, {x: 45, y: 22.5}, {x: 22.5, y: 0}, {x: 22.5, y: 45}], svg: '<g><defs><linearGradient id="gradTee" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:#A0A0A0;stop-opacity:1" /><stop offset="100%" style="stop-color:#606060;stop-opacity:1" /></linearGradient></defs><path d="M 0 22.5 A 22.5 22.5 0 0 1 22.5 0 L 22.5 0 A 22.5 22.5 0 0 1 45 22.5 L 45 22.5 A 22.5 22.5 0 0 1 22.5 45 L 22.5 45 A 22.5 22.5 0 0 1 0 22.5 Z" fill="url(#gradTee)" stroke="#404040" stroke-width="2" /><path d="M 22.5 0 V 45" fill="none" stroke="#404040" stroke-width="2" /><circle cx="22.5" cy="22.5" r="3.5" fill="#FFFFFF" /></g>' },
+                { id: 'luva-40', name: 'Luva 40mm', sku: 'L-40', imageUrl: 'https://via.placeholder.com/50', width: 25, height: 25, snapPoints: [{x: 0, y: 12.5}, {x: 25, y: 12.5}, {x: 12.5, y: 0}, {x: 12.5, y: 25}], svg: '<g><defs><linearGradient id="gradLuva" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:#A0A0A0;stop-opacity:1" /><stop offset="100%" style="stop-color:#606060;stop-opacity:1" /></linearGradient></defs><rect x="0" y="5" width="25" height="15" rx="3" ry="3" fill="url(#gradLuva)" stroke="#404040" stroke-width="2" /></g>' },
+                { id: 'cap-40', name: 'Cap 40mm', sku: 'C-40', imageUrl: 'https://via.placeholder.com/50', width: 20, height: 20, snapPoints: [{x: 0, y: 10}, {x: 20, y: 10}, {x: 10, y: 0}, {x: 10, y: 20}], svg: '<g><defs><linearGradient id="gradCap" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:#A0A0A0;stop-opacity:1" /><stop offset="100%" style="stop-color:#606060;stop-opacity:1" /></linearGradient></defs><circle cx="10" cy="10" r="9" fill="url(#gradCap)" stroke="#404040" stroke-width="2" /></g>' },
+            ],
+            // Current project data
+            currentProject: {
+                name: 'Projeto Padrão',
+                pavimento: 'terreo',
+                sistemaPluvial: false,
+                pecas: [], // Array of { id: 'pecaId', x: 0, y: 0, rotation: 0, isKit: false, originalKitId: null, confirmed: false, groupId: null }
+            },
+            // Configuration for snap tolerance
+            snapTolerance: 15,
+            isConferenceMode: false,
+            selectedPecas: [],
+            draggedPeca: null,
+            dragOffset: { x: 0, y: 0 },
+            isDragging: false,
+            isRotating: false,
+            rotationCenter: { x: 0, y: 0 },
+            initialRotationAngle: 0,
+            initialMouseAngle: 0,
+            scale: 1, // New: for zoom
+            translateX: 0, // New: for pan
+            translateY: 0, // New: for pan
+            currentGroupId: 0, // New: for grouping
+        };
+
+        // Persistence Functions
+        function saveAppData() {
+            localStorage.setItem('hydraulicKitApp', JSON.stringify(appData));
+        }
+
+        function loadAppData() {
+            const storedData = localStorage.getItem('hydraulicKitApp');
+            if (storedData) {
+                const parsedData = JSON.parse(storedData);
+                // Merge pecasIndividuais to ensure new parts are always available
+                appData.pecasIndividuais = appData.pecasIndividuais.map(defaultPeca => {
+                    const storedPeca = parsedData.pecasIndividuais.find(p => p.id === defaultPeca.id);
+                    return storedPeca ? { ...defaultPeca, ...storedPeca } : defaultPeca;
+                });
+                // Overwrite other properties
+                Object.assign(appData, parsedData);
+
+                // Ensure currentProject exists and has default values if not loaded
+                if (!appData.currentProject) {
+                    appData.currentProject = {
+                        name: 'Projeto Padrão',
+                        pavimento: 'terreo',
+                        sistemaPluvial: false,
+                        pecas: [],
+                    };
+                }
+                // Ensure obras exist
+                if (!appData.obras || Object.keys(appData.obras).length === 0) {
+                    const defaultObraId = 'obra-' + Date.now();
+                    appData.obras[defaultObraId] = {
+                        name: 'Minha Primeira Obra',
+                        projetos: {},
+                        inventario: {},
+                        kits: []
+                    };
+                    appData.currentObraId = defaultObraId;
+                }
+                // Ensure currentObraId is valid
+                if (!appData.currentObraId || !appData.obras[appData.currentObraId]) {
+                    appData.currentObraId = Object.keys(appData.obras)[0];
+                }
+                // Ensure current project is loaded for the current obra
+                if (appData.currentObraId && !appData.obras[appData.currentObraId].projetos[appData.currentProject.name]) {
+                    appData.obras[appData.currentObraId].projetos[appData.currentProject.name] = appData.currentProject;
+                }
+
+            } else {
+                // If no stored data, initialize a default obra and project
+                const defaultObraId = 'obra-' + Date.now();
+                appData.obras[defaultObraId] = {
+                    name: 'Minha Primeira Obra',
+                    projetos: { 'Projeto Padrão': { name: 'Projeto Padrão', pavimento: 'terreo', sistemaPluvial: false, pecas: [] } },
+                    inventario: {},
+                    kits: []
+                };
+                appData.currentObraId = defaultObraId;
+                appData.obras[defaultObraId].projetos[appData.currentProject.name] = appData.currentProject;
+            }
+        }
+
+        // Helper to get current obra and project
+        function getCurrentObra() {
+            return appData.obras[appData.currentObraId];
+        }
+
+        function getCurrentProject() {
+            const obra = getCurrentObra();
+            return obra ? obra.projetos[appData.currentProject.name] : null;
+        }
+
+        // Initialize app
+        document.addEventListener('DOMContentLoaded', () => {
+            loadAppData();
+            renderObraSelector();
+            renderIndividualParts();
+            renderKits();
+            renderCanvasPecas();
+            updateMaterialList();
+            updateConferenceProgressUI();
+            setupEventListeners();
+        });
+
+        // Render Functions
+        function renderObraSelector() {
+            const obraSelect = document.getElementById('obra-select');
+            obraSelect.innerHTML = '';
+            for (const id in appData.obras) {
+                const option = document.createElement('option');
+                option.value = id;
+                option.textContent = appData.obras[id].name;
+                if (id === appData.currentObraId) {
+                    option.selected = true;
+                }
+                obraSelect.appendChild(option);
+            }
+            // Update project selector for the current obra
+            renderProjectSelector();
+        }
+
+        function renderProjectSelector() {
+            const currentObra = getCurrentObra();
+            const projectSelectContainer = document.getElementById('project-select-container'); // Assuming a container for project selector
+            if (!projectSelectContainer) return;
+
+            projectSelectContainer.innerHTML = `
+                <label for="project-select" class="block text-sm font-medium text-gray-700">Projeto Ativo:</label>
+                <select id="project-select" class="mt-1 block w-full p-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500">
+                    ${Object.keys(currentObra.projetos).map(projName => `<option value="${projName}" ${projName === appData.currentProject.name ? 'selected' : ''}>${projName}</option>`).join('')}
+                </select>
+                <button id="new-project-btn" class="mt-2 bg-blue-500 hover:bg-blue-700 text-white font-bold py-1 px-2 rounded text-sm"><i class="fas fa-plus"></i> Novo Projeto</button>
+            `;
+
+            document.getElementById('project-select').addEventListener('change', (event) => {
+                appData.currentProject.name = event.target.value;
+                appData.currentProject = { ...currentObra.projetos[appData.currentProject.name] }; // Load selected project
+                saveAppData();
+                renderCanvasPecas();
+                updateMaterialList();
+                updateConferenceProgressUI();
+            });
+
+            document.getElementById('new-project-btn').addEventListener('click', () => {
+                const newProjectName = prompt('Digite o nome do novo projeto:');
+                if (newProjectName && !currentObra.projetos[newProjectName]) {
+                    currentObra.projetos[newProjectName] = {
+                        name: newProjectName,
+                        pavimento: 'terreo',
+                        sistemaPluvial: false,
+                        pecas: [],
+                    };
+                    appData.currentProject.name = newProjectName;
+                    appData.currentProject = { ...currentObra.projetos[newProjectName] };
+                    saveAppData();
+                    renderProjectSelector();
+                    renderCanvasPecas();
+                    updateMaterialList();
+                    updateConferenceProgressUI();
+                    alert(`Projeto '${newProjectName}' criado e selecionado.`);
+                } else if (newProjectName) {
+                    alert('Já existe um projeto com este nome.');
+                }
+            });
+        }
+
+        function renderIndividualParts() {
+            const individualPartsGrid = document.getElementById('individual-parts-grid');
+            individualPartsGrid.innerHTML = '';
+            appData.pecasIndividuais.forEach(peca => {
+                const partDiv = document.createElement('div');
+                partDiv.className = 'bg-white p-2 rounded shadow text-center cursor-grab draggable-source';
+                partDiv.setAttribute('data-peca-id', peca.id);
+                partDiv.setAttribute('data-is-kit', 'false');
+                partDiv.innerHTML = `
+                    <svg width="${peca.width}" height="${peca.height}" viewBox="0 0 ${peca.width} ${peca.height}" class="mx-auto mb-1">
+                        ${peca.svg}
+                    </svg>
+                    <p class="text-sm">${peca.name}</p>
+                `;
+                individualPartsGrid.appendChild(partDiv);
+            });
+        }
+
+        function renderKits() {
+            const kitPartsGrid = document.getElementById('kit-parts-grid');
+            kitPartsGrid.innerHTML = '';
+            const currentObra = getCurrentObra();
+            if (currentObra && currentObra.kits) {
+                currentObra.kits.forEach(kit => {
+                    const kitDiv = document.createElement('div');
+                    kitDiv.className = 'bg-white p-2 rounded shadow text-center cursor-grab draggable-source';
+                    kitDiv.setAttribute('data-peca-id', kit.id);
+                    kitDiv.setAttribute('data-is-kit', 'true');
+                    kitDiv.innerHTML = `
+                        <img src="https://via.placeholder.com/50" alt="${kit.name}" class="mx-auto mb-1">
+                        <p class="text-sm">${kit.name}</p>
+                    `;
+                    kitPartsGrid.appendChild(kitDiv);
+                });
+            }
+        }
+
+        function renderCanvasPecas() {
+            const canvas = document.getElementById('assembly-canvas');
+            canvas.innerHTML = ''; // Clear existing pieces
+            const currentProject = getCurrentProject();
+            if (!currentProject) return;
+
+            // Apply zoom and pan transformations to the canvas
+            canvas.style.transform = `scale(${appData.scale}) translate(${appData.translateX}px, ${appData.translateY}px)`;
+            canvas.style.transformOrigin = '0 0';
+
+            currentProject.pecas.forEach(pecaOnCanvas => {
+                const pecaDef = appData.pecasIndividuais.find(p => p.id === pecaOnCanvas.id);
+                if (!pecaDef) return;
+
+                const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+                group.setAttribute('data-peca-instance-id', pecaOnCanvas.instanceId);
+                group.setAttribute('data-group-id', pecaOnCanvas.groupId || '');
+                group.setAttribute('class', `draggable-piece ${pecaOnCanvas.confirmed ? 'opacity-50' : ''} ${appData.selectedPecas.some(p => p.instanceId === pecaOnCanvas.instanceId) ? 'selected-piece' : ''}`);
+                group.setAttribute('transform', `translate(${pecaOnCanvas.x}, ${pecaOnCanvas.y}) rotate(${pecaOnCanvas.rotation}, ${pecaDef.width / 2}, ${pecaDef.height / 2})`);
+
+                // Use the SVG string from pecaDef.svg
+                group.innerHTML = pecaDef.svg;
+
+                // Add text label
+                const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+                text.setAttribute('x', pecaDef.width / 2);
+                text.setAttribute('y', pecaDef.height / 2);
+                text.setAttribute('text-anchor', 'middle');
+                text.setAttribute('dominant-baseline', 'middle');
+                text.setAttribute('font-size', '10');
+                text.setAttribute('fill', '#000');
+                text.textContent = pecaDef.name;
+                group.appendChild(text);
+
+                // Render snap points
+                pecaDef.snapPoints.forEach(sp => {
+                    const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                    circle.setAttribute('cx', sp.x);
+                    circle.setAttribute('cy', sp.y);
+                    circle.setAttribute('class', 'snap-point');
+                    group.appendChild(circle);
+                });
+
+                canvas.appendChild(group);
+            });
+            updateMaterialList();
+        }
+
+        function updateMaterialList() {
+            const materialList = document.getElementById('material-list');
+            materialList.innerHTML = '';
+            const currentProject = getCurrentProject();
+            if (!currentProject) return;
+
+            const materials = {};
+            currentProject.pecas.forEach(pecaOnCanvas => {
+                const pecaDef = appData.pecasIndividuais.find(p => p.id === pecaOnCanvas.id);
+                if (pecaDef) {
+                    materials[pecaDef.name] = (materials[pecaDef.name] || 0) + 1;
+                }
+            });
+
+            for (const name in materials) {
+                const li = document.createElement('li');
+                li.textContent = `${name}: ${materials[name]}`;
+                materialList.appendChild(li);
+            }
+        }
+
+        function updateConferenceProgressUI() {
+            const overlay = document.getElementById('conference-overlay');
+            const progressBar = document.getElementById('conference-progress-bar');
+            const statusText = document.getElementById('conference-status-text');
+            const toggleBtn = document.getElementById('toggle-conference-mode-btn');
+            const currentProject = getCurrentProject();
+
+            if (appData.isConferenceMode) {
+                overlay.classList.add('active');
+                toggleBtn.innerHTML = '<i class="fas fa-times-circle"></i> Sair da Conferência';
+                toggleBtn.classList.remove('bg-green-500', 'hover:bg-green-700');
+                toggleBtn.classList.add('bg-red-500', 'hover:bg-red-700');
+
+                if (currentProject && currentProject.pecas.length > 0) {
+                    const totalPecas = currentProject.pecas.length;
+                    const confirmedPecas = currentProject.pecas.filter(p => p.confirmed).length;
+                    const progress = (confirmedPecas / totalPecas) * 100;
+                    progressBar.style.width = `${progress}%`;
+                    progressBar.textContent = `${Math.round(progress)}%`;
+                    statusText.textContent = `${confirmedPecas} de ${totalPecas} peças confirmadas.`;
+                } else {
+                    progressBar.style.width = '0%';
+                    progressBar.textContent = '0%';
+                    statusText.textContent = 'Nenhuma peça para conferir.';
+                }
+            } else {
+                overlay.classList.remove('active');
+                toggleBtn.innerHTML = '<i class="fas fa-check-circle"></i> Iniciar Conferência';
+                toggleBtn.classList.remove('bg-red-500', 'hover:bg-red-700');
+                toggleBtn.classList.add('bg-green-500', 'hover:bg-green-700');
+            }
+        }
+
+        // Event Listeners
+        function setupEventListeners() {
+            const canvas = document.getElementById('assembly-canvas');
+            const leftPanel = document.getElementById('left-panel');
+            const individualPartsGrid = document.getElementById('individual-parts-grid');
+            const kitPartsGrid = document.getElementById('kit-parts-grid');
+            const saveKitBtn = document.getElementById('save-kit-btn');
+            const kitNameInput = document.getElementById('kit-name-input');
+            const toggleConferenceModeBtn = document.getElementById('toggle-conference-mode-btn');
+            const finalizeConferenceBtn = document.getElementById('finalize-conference-btn');
+            const manageInventoryBtn = document.getElementById('manage-inventory-btn');
+            const inventoryModal = document.getElementById('inventory-modal');
+            const closeInventoryModalBtn = document.getElementById('close-inventory-modal-btn');
+            const saveInventoryBtn = document.getElementById('save-inventory-btn');
+            const reportsBtn = document.getElementById('reports-btn');
+            const reportsModal = document.getElementById('reports-modal');
+            const closeReportsModalBtn = document.getElementById('close-reports-modal-btn');
+            const exportBtn = document.getElementById('export-btn');
+            const importBtn = document.getElementById('import-btn');
+            const importModal = document.getElementById('import-modal');
+            const closeImportModalBtn = document.getElementById('close-import-modal-btn');
+            const confirmImportBtn = document.getElementById('confirm-import-btn');
+            const importFileInput = document.getElementById('import-file-input');
+            const mergeImportCheckbox = document.getElementById('merge-import-checkbox');
+            const printProjectBtn = document.getElementById('print-project-btn');
+            const obraSelect = document.getElementById('obra-select');
+            const newObraBtn = document.getElementById('new-obra-btn');
+            const pavimentoSelect = document.getElementById('pavimento-select');
+            const sistemaPluvialCheckbox = document.getElementById('sistema-pluvial-checkbox');
+            const loadProjectBtn = document.getElementById('load-project-btn');
+            const groupBtn = document.getElementById('group-btn');
+            const ungroupBtn = document.getElementById('ungroup-btn');
+
+            // Obra selection
+            obraSelect.addEventListener('change', (event) => {
+                appData.currentObraId = event.target.value;
+                appData.currentProject = { ...getCurrentObra().projetos[Object.keys(getCurrentObra().projetos)[0]] }; // Load first project of new obra
+                saveAppData();
+                renderProjectSelector();
+                renderKits();
+                renderCanvasPecas();
+                updateMaterialList();
+                updateConferenceProgressUI();
+            });
+
+            newObraBtn.addEventListener('click', () => {
+                const newObraName = prompt('Digite o nome da nova obra:');
+                if (newObraName) {
+                    const newObraId = 'obra-' + Date.now();
+                    appData.obras[newObraId] = {
+                        name: newObraName,
+                        projetos: { 'Projeto Padrão': { name: 'Projeto Padrão', pavimento: 'terreo', sistemaPluvial: false, pecas: [] } },
+                        inventario: {},
+                        kits: []
+                    };
+                    appData.currentObraId = newObraId;
+                    appData.currentProject = { ...appData.obras[newObraId].projetos['Projeto Padrão'] };
+                    saveAppData();
+                    renderObraSelector();
+                    renderKits();
+                    renderCanvasPecas();
+                    updateMaterialList();
+                    updateConferenceProgressUI();
+                    alert(`Obra '${newObraName}' criada e selecionada.`);
+                }
+            });
+
+            // Project controls
+            pavimentoSelect.addEventListener('change', (event) => {
+                const currentProject = getCurrentProject();
+                if (currentProject) {
+                    currentProject.pavimento = event.target.value;
+                    saveAppData();
+                }
+            });
+
+            sistemaPluvialCheckbox.addEventListener('change', (event) => {
+                const currentProject = getCurrentProject();
+                if (currentProject) {
+                    currentProject.sistemaPluvial = event.target.checked;
+                    saveAppData();
+                }
+            });
+
+            loadProjectBtn.addEventListener('click', () => {
+                alert('A funcionalidade de carregar projeto já está integrada com a seleção de obra/projeto. Use os seletores no cabeçalho.');
+            });
+
+            // Drag and Drop for individual pieces and kits
+            let draggedElement = null;
+
+            leftPanel.addEventListener('dragstart', (event) => {
+                if (event.target.classList.contains('draggable-source')) {
+                    draggedElement = event.target;
+                    event.dataTransfer.setData('text/plain', draggedElement.dataset.pecaId);
+                    event.dataTransfer.setData('text/is-kit', draggedElement.dataset.isKit);
+                    event.dataTransfer.effectAllowed = 'copy';
+                }
+            });
+
+            canvas.addEventListener('dragover', (event) => {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'copy';
+            });
+
+            canvas.addEventListener('drop', (event) => {
+                event.preventDefault();
+                if (appData.isConferenceMode) {
+                    alert('Não é possível adicionar peças no modo de conferência.');
+                    return;
+                }
+
+                const pecaId = event.dataTransfer.getData('text/plain');
+                const isKit = event.dataTransfer.getData('text/is-kit') === 'true';
+                const currentProject = getCurrentProject();
+
+                // Get mouse position relative to the canvas, considering current pan and zoom
+                const canvasRect = canvas.getBoundingClientRect();
+                const mouseX = (event.clientX - canvasRect.left) / appData.scale - appData.translateX;
+                const mouseY = (event.clientY - canvasRect.top) / appData.scale - appData.translateY;
+
+                if (isKit) {
+                    const currentObra = getCurrentObra();
+                    const kit = currentObra.kits.find(k => k.id === pecaId);
+                    if (kit) {
+                        kit.pecas.forEach(kitPeca => {
+                            const newPeca = {
+                                ...kitPeca,
+                                instanceId: 'peca-' + Date.now() + Math.random(),
+                                x: mouseX + kitPeca.x, // Adjust position relative to drop point
+                                y: mouseY + kitPeca.y,
+                                confirmed: false,
+                                originalKitId: kit.id,
+                                groupId: null
+                            };
+                            currentProject.pecas.push(newPeca);
+                        });
+                    }
+                } else {
+                    const pecaDef = appData.pecasIndividuais.find(p => p.id === pecaId);
+                    if (pecaDef) {
+                        const newPeca = {
+                            id: pecaId,
+                            instanceId: 'peca-' + Date.now() + Math.random(),
+                            x: mouseX - pecaDef.width / 2,
+                            y: mouseY - pecaDef.height / 2,
+                            rotation: 0,
+                            confirmed: false,
+                            originalKitId: null,
+                            groupId: null
+                        };
+                        currentProject.pecas.push(newPeca);
+                    }
+                }
+                saveAppData();
+                renderCanvasPecas();
+            });
+
+            // Canvas interaction (selection, drag, rotate, delete)
+            let selectedPecas = [];
+            let isDragging = false;
+            let dragOffset = { x: 0, y: 0 };
+            let isRotating = false;
+            let rotationCenter = { x: 0, y: 0 };
+            let initialRotationAngle = 0;
+            let initialMouseAngle = 0;
+            let isPanning = false; // New: for pan
+            let lastPanX = 0; // New: for pan
+            let lastPanY = 0; // New: for pan
+
+            canvas.addEventListener('mousedown', (event) => {
+                if (appData.isConferenceMode) {
+                    const targetGroup = event.target.closest('g.draggable-piece');
+                    if (targetGroup) {
+                        const instanceId = targetGroup.dataset.pecaInstanceId;
+                        const currentProject = getCurrentProject();
+                        const peca = currentProject.pecas.find(p => p.instanceId === instanceId);
+                        if (peca) {
+                            peca.confirmed = !peca.confirmed;
+                            saveAppData();
+                            renderCanvasPecas();
+                            updateConferenceProgressUI();
+                        }
+                    }
+                    return; // Prevent other interactions in conference mode
+                }
+
+                const targetGroup = event.target.closest('g.draggable-piece');
+                if (event.button === 0) { // Left click
+                    if (targetGroup) {
+                        const instanceId = targetGroup.dataset.pecaInstanceId;
+                        const peca = getCurrentProject().pecas.find(p => p.instanceId === instanceId);
+                        if (peca) {
+                            if (event.shiftKey) {
+                                // Toggle selection for multiple pieces
+                                const index = selectedPecas.indexOf(peca);
+                                if (index > -1) {
+                                    selectedPecas.splice(index, 1);
+                                } else {
+                                    selectedPecas.push(peca);
+                                }
+                            } else {
+                                // Single selection
+                                if (!selectedPecas.includes(peca)) {
+                                    selectedPecas = [peca];
+                                }
+                                // Prepare for drag
+                                isDragging = true;
+                                // Calculate dragOffset considering current pan and zoom
+                                const canvasRect = canvas.getBoundingClientRect();
+                                const currentX = (event.clientX - canvasRect.left) / appData.scale - appData.translateX;
+                                const currentY = (event.clientY - canvasRect.top) / appData.scale - appData.translateY;
+                                dragOffset = { x: currentX - peca.x, y: currentY - peca.y };
+                            }
+                        }
+                    } else {
+                        // Clicked on empty canvas, deselect all and start panning
+                        selectedPecas = [];
+                        isPanning = true;
+                        lastPanX = event.clientX;
+                        lastPanY = event.clientY;
+                    }
+                    renderCanvasPecas(); // Re-render to update selection highlights
+                } else if (event.button === 2) { // Right click for rotation
+                    if (targetGroup && selectedPecas.includes(getCurrentProject().pecas.find(p => p.instanceId === targetGroup.dataset.pecaInstanceId))) {
+                        isRotating = true;
+                        const bbox = targetGroup.getBBox();
+                        rotationCenter = { x: bbox.x + bbox.width / 2, y: bbox.y + bbox.height / 2 };
+                        const currentPeca = getCurrentProject().pecas.find(p => p.instanceId === targetGroup.dataset.pecaInstanceId);
+                        initialRotationAngle = currentPeca.rotation || 0;
+                        initialMouseAngle = Math.atan2(event.clientY - canvas.getBoundingClientRect().top - rotationCenter.y, event.clientX - canvas.getBoundingClientRect().left - rotationCenter.x) * 180 / Math.PI;
+                    }
+                }
+            });
+
+            canvas.addEventListener('mousemove', (event) => {
+                if (appData.isConferenceMode) return;
+
+                if (isDragging && selectedPecas.length > 0) {
+                    const currentProject = getCurrentProject();
+                    const canvasRect = canvas.getBoundingClientRect();
+                    const mouseX = (event.clientX - canvasRect.left) / appData.scale - appData.translateX;
+                    const mouseY = (event.clientY - canvasRect.top) / appData.scale - appData.translateY;
+
+                    selectedPecas.forEach(peca => {
+                        let newX = mouseX - dragOffset.x;
+                        let newY = mouseY - dragOffset.y;
+
+                        // Snap to grid
+                        const gridSize = 50; // Should match canvas-grid background-size
+                        newX = Math.round(newX / gridSize) * gridSize;
+                        newY = Math.round(newY / gridSize) * gridSize;
+
+                        // Snap to other pieces (basic implementation)
+                        currentProject.pecas.forEach(otherPeca => {
+                            if (peca !== otherPeca) {
+                                const pecaDef = appData.pecasIndividuais.find(p => p.id === peca.id);
+                                const otherPecaDef = appData.pecasIndividuais.find(p => p.id === otherPeca.id);
+
+                                if (pecaDef && otherPecaDef) {
+                                    // Check snap points
+                                    pecaDef.snapPoints.forEach(sp1 => {
+                                        otherPecaDef.snapPoints.forEach(sp2 => {
+                                            const pecaSnapX = newX + sp1.x;
+                                            const pecaSnapY = newY + sp1.y;
+                                            const otherPecaSnapX = otherPeca.x + sp2.x;
+                                            const otherPecaSnapY = otherPeca.y + sp2.y;
+
+                                            const dist = Math.sqrt(Math.pow(pecaSnapX - otherPecaSnapX, 2) + Math.pow(pecaSnapY - otherPecaSnapY, 2));
+                                            if (dist < appData.snapTolerance) {
+                                                newX = otherPeca.x + sp2.x - sp1.x;
+                                                newY = otherPeca.y + sp2.y - sp1.y;
+                                            }
+                                        });
+                                    });
+                                }
+                            }
+                        });
+                        peca.x = newX;
+                        peca.y = newY;
+                    });
+                    renderCanvasPecas();
+                } else if (isRotating && selectedPecas.length > 0) {
+                    const canvasRect = canvas.getBoundingClientRect();
+                    const currentMouseAngle = Math.atan2(event.clientY - canvasRect.top - (rotationCenter.y * appData.scale + appData.translateY), event.clientX - canvasRect.left - (rotationCenter.x * appData.scale + appData.translateX)) * 180 / Math.PI;
+                    const angleDiff = currentMouseAngle - initialMouseAngle;
+
+                    selectedPecas.forEach(peca => {
+                        peca.rotation = (initialRotationAngle + angleDiff) % 360;
+                        if (peca.rotation < 0) peca.rotation += 360;
+                    });
+                    renderCanvasPecas();
+                } else if (isPanning) { // New: pan functionality
+                    const dx = event.clientX - lastPanX;
+                    const dy = event.clientY - lastPanY;
+                    appData.translateX += dx / appData.scale;
+                    appData.translateY += dy / appData.scale;
+                    lastPanX = event.clientX;
+                    lastPanY = event.clientY;
+                    renderCanvasPecas();
+                }
+            });
+
+            canvas.addEventListener('mouseup', () => {
+                if (appData.isConferenceMode) return;
+                isDragging = false;
+                isRotating = false;
+                isPanning = false; // New: stop panning
+                saveAppData();
+            });
+
+            canvas.addEventListener('contextmenu', (event) => {
+                event.preventDefault(); // Prevent default right-click menu
+                if (appData.isConferenceMode) return;
+
+                const targetGroup = event.target.closest('g.draggable-piece');
+                if (targetGroup) {
+                    const instanceId = targetGroup.dataset.pecaInstanceId;
+                    const pecaIndex = getCurrentProject().pecas.findIndex(p => p.instanceId === instanceId);
+                    if (pecaIndex > -1) {
+                        if (confirm('Deseja deletar esta peça?')) {
+                            getCurrentProject().pecas.splice(pecaIndex, 1);
+                            saveAppData();
+                            renderCanvasPecas();
+                        }
+                    }
+                }
+            });
+
+            // New: Zoom functionality
+            canvas.addEventListener('wheel', (event) => {
+                event.preventDefault();
+                const scaleAmount = 1.1; // Zoom factor
+                const mouseX = event.clientX - canvas.getBoundingClientRect().left;
+                const mouseY = event.clientY - canvas.getBoundingClientRect().top;
+
+                const worldX = (mouseX / appData.scale) - appData.translateX;
+                const worldY = (mouseY / appData.scale) - appData.translateY;
+
+                if (event.deltaY < 0) { // Zoom in
+                    appData.scale *= scaleAmount;
+                } else { // Zoom out
+                    appData.scale /= scaleAmount;
+                }
+
+                // Limit zoom level
+                appData.scale = Math.max(0.1, Math.min(appData.scale, 5));
+
+                appData.translateX = (mouseX / appData.scale) - worldX;
+                appData.translateY = (mouseY / appData.scale) - worldY;
+
+                renderCanvasPecas();
+                saveAppData();
+            });
+
+            // Save Kit functionality
+            saveKitBtn.addEventListener('click', () => {
+                const currentProject = getCurrentProject();
+                if (selectedPecas.length === 0) {
+                    alert('Selecione as peças no canvas para criar um kit.');
+                    return;
+                }
+                const kitName = kitNameInput.value.trim();
+                if (!kitName) {
+                    alert('Por favor, insira um nome para o kit.');
+                    return;
+                }
+
+                const currentObra = getCurrentObra();
+                if (currentObra.kits.some(k => k.name === kitName)) {
+                    alert('Já existe um kit com este nome. Por favor, escolha outro.');
+                    return;
+                }
+
+                // Calculate relative positions for kit pieces
+                const minX = Math.min(...selectedPecas.map(p => p.x));
+                const minY = Math.min(...selectedPecas.map(p => p.y));
+
+                const kitPecas = selectedPecas.map(p => ({
+                    id: p.id,
+                    x: p.x - minX,
+                    y: p.y - minY,
+                    rotation: p.rotation,
+                }));
+
+                const newKit = {
+                    id: 'kit-' + Date.now() + Math.random(),
+                    name: kitName,
+                    pecas: kitPecas,
+                };
+                currentObra.kits.push(newKit);
+                saveAppData();
+                renderKits();
+                kitNameInput.value = '';
+                alert(`Kit '${kitName}' salvo com sucesso!`);
+            });
+
+            // Grouping functionality
+            groupBtn.addEventListener('click', () => {
+                if (selectedPecas.length < 2) {
+                    alert('Selecione pelo menos duas peças para agrupar.');
+                    return;
+                }
+                appData.currentGroupId++;
+                selectedPecas.forEach(peca => {
+                    peca.groupId = appData.currentGroupId;
+                });
+                saveAppData();
+                renderCanvasPecas();
+                alert(`Grupo ${appData.currentGroupId} criado com ${selectedPecas.length} peças.`);
+                selectedPecas = []; // Clear selection after grouping
+            });
+
+            ungroupBtn.addEventListener('click', () => {
+                if (selectedPecas.length === 0) {
+                    alert('Selecione peças de um grupo para desagrupar.');
+                    return;
+                }
+                const firstSelectedGroupId = selectedPecas[0].groupId;
+                if (!firstSelectedGroupId) {
+                    alert('As peças selecionadas não fazem parte de um grupo.');
+                    return;
+                }
+
+                const confirmUngroup = confirm(`Deseja desagrupar ${selectedPecas.length} peças do grupo ${firstSelectedGroupId}?`);
+                if (confirmUngroup) {
+                    selectedPecas.forEach(peca => {
+                        if (peca.groupId === firstSelectedGroupId) {
+                            peca.groupId = null;
+                        }
+                    });
+                    saveAppData();
+                    renderCanvasPecas();
+                    alert(`Peças desagrupadas do grupo ${firstSelectedGroupId}.`);
+                    selectedPecas = []; // Clear selection after ungrouping
+                }
+            });
+
+            // Conference Mode
+            toggleConferenceModeBtn.addEventListener('click', () => {
+                appData.isConferenceMode = !appData.isConferenceMode;
+                if (appData.isConferenceMode) {
+                    alert('Modo de conferência ativado. Clique nas peças no canvas para marcá-las como confirmadas.');
+                } else {
+                    alert('Modo de conferência desativado.');
+                }
+                saveAppData();
+                renderCanvasPecas(); // Re-render to apply opacity/lock
+                updateConferenceProgressUI();
+            });
+
+            finalizeConferenceBtn.addEventListener('click', () => {
+                const currentProject = getCurrentProject();
+                const currentObra = getCurrentObra();
+
+                if (!appData.isConferenceMode) {
+                    alert('Ative o modo de conferência primeiro para finalizar.');
+                    return;
+                }
+
+                const unconfirmedPecas = currentProject.pecas.filter(p => !p.confirmed);
+                if (unconfirmedPecas.length > 0) {
+                    if (!confirm('Existem peças não confirmadas. Deseja finalizar a conferência e deduzir o estoque mesmo assim?')) {
+                        return;
+                    }
+                }
+
+                // Deduce inventory for confirmed pieces
+                currentProject.pecas.forEach(pecaOnCanvas => {
+                    if (pecaOnCanvas.confirmed) {
+                        const pecaDef = appData.pecasIndividuais.find(p => p.id === pecaOnCanvas.id);
+                        if (pecaDef) {
+                            currentObra.inventario[pecaDef.sku] = (currentObra.inventario[pecaDef.sku] || 0) - 1;
+                        }
+                    }
+                });
+
+                alert('Conferência finalizada e estoque deduzido para peças confirmadas.');
+                appData.isConferenceMode = false;
+                currentProject.pecas.forEach(p => p.confirmed = false); // Reset confirmed status
+                saveAppData();
+                renderCanvasPecas();
+                updateConferenceProgressUI();
+            });
+
+            // Inventory Management
+            manageInventoryBtn.addEventListener('click', () => {
+                inventoryModal.classList.remove('hidden');
+                const inventoryListModal = document.getElementById('inventory-list-modal');
+                inventoryListModal.innerHTML = '';
+                const currentObra = getCurrentObra();
+
+                appData.pecasIndividuais.forEach(peca => {
+                    const div = document.createElement('div');
+                    div.className = 'flex justify-between items-center mb-2';
+                    div.innerHTML = `
+                        <label class="text-sm">${peca.name} (${peca.sku}):</label>
+                        <input type="number" data-sku="${peca.sku}" value="${currentObra.inventario[peca.sku] || 0}" class="w-24 p-1 border rounded">
+                    `;
+                    inventoryListModal.appendChild(div);
+                });
+            });
+
+            closeInventoryModalBtn.addEventListener('click', () => {
+                inventoryModal.classList.add('hidden');
+            });
+
+            saveInventoryBtn.addEventListener('click', () => {
+                const currentObra = getCurrentObra();
+                document.querySelectorAll('#inventory-list-modal input').forEach(input => {
+                    const sku = input.dataset.sku;
+                    currentObra.inventario[sku] = parseInt(input.value) || 0;
+                });
+                saveAppData();
+                alert('Inventário salvo com sucesso!');
+                inventoryModal.classList.add('hidden');
+            });
+
+            // Reports
+            reportsBtn.addEventListener('click', () => {
+                reportsModal.classList.remove('hidden');
+                const reportsContent = document.getElementById('reports-content');
+                reportsContent.innerHTML = '';
+                const currentObra = getCurrentObra();
+
+                let reportHtml = '<h3>Relatório de Inventário Atual:</h3>';
+                for (const sku in currentObra.inventario) {
+                    const pecaDef = appData.pecasIndividuais.find(p => p.sku === sku);
+                    if (pecaDef) {
+                        reportHtml += `<p>${pecaDef.name}: ${currentObra.inventario[sku]}</p>`;
+                    }
+                }
+
+                reportHtml += '<h3 class="mt-4">Lista de Materiais por Projeto:</h3>';
+                for (const projectName in currentObra.projetos) {
+                    const project = currentObra.projetos[projectName];
+                    reportHtml += `<h4 class="mt-2">Projeto: ${project.name}</h4>`;
+                    const projectMaterials = {};
+                    project.pecas.forEach(pecaOnCanvas => {
+                        const pecaDef = appData.pecasIndividuais.find(p => p.id === pecaOnCanvas.id);
+                        if (pecaDef) {
+                            projectMaterials[pecaDef.name] = (projectMaterials[pecaDef.name] || 0) + 1;
+                        }
+                    });
+                    for (const name in projectMaterials) {
+                        reportHtml += `<p>${name}: ${projectMaterials[name]}</p>`;
+                    }
+                }
+
+                reportsContent.innerHTML = reportHtml;
+            });
+
+            closeReportsModalBtn.addEventListener('click', () => {
+                reportsModal.classList.add('hidden');
+            });
+
+            // Export/Import
+            exportBtn.addEventListener('click', () => {
+                const dataStr = JSON.stringify(appData, null, 2);
+                const blob = new Blob([dataStr], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'hydraulic_kit_app_data.json';
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+            });
+
+            importBtn.addEventListener('click', () => {
+                importModal.classList.remove('hidden');
+            });
+
+            closeImportModalBtn.addEventListener('click', () => {
+                importModal.classList.add('hidden');
+                importFileInput.value = ''; // Clear selected file
+            });
+
+            confirmImportBtn.addEventListener('click', () => {
+                const file = importFileInput.files[0];
+                if (!file) {
+                    alert('Por favor, selecione um arquivo para importar.');
+                    return;
+                }
+
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    try {
+                        const importedData = JSON.parse(e.target.result);
+                        const mergeData = mergeImportCheckbox.checked;
+
+                        if (mergeData) {
+                            // Merge obras
+                            for (const obraId in importedData.obras) {
+                                if (appData.obras[obraId]) {
+                                    // Merge projects within existing obra
+                                    Object.assign(appData.obras[obraId].projetos, importedData.obras[obraId].projetos);
+                                    // Merge kits
+                                    appData.obras[obraId].kits = [...appData.obras[obraId].kits, ...importedData.obras[obraId].kits.filter(ik => !appData.obras[obraId].kits.some(ak => ak.id === ik.id))];
+                                    // Merge inventory (sum quantities)
+                                    for (const sku in importedData.obras[obraId].inventario) {
+                                        appData.obras[obraId].inventario[sku] = (appData.obras[obraId].inventario[sku] || 0) + (importedData.obras[obraId].inventario[sku] || 0);
+                                    }
+                                } else {
+                                    // Add new obra
+                                    appData.obras[obraId] = importedData.obras[obraId];
+                                }
+                            }
+                            // Update currentObraId if the current one was replaced or if it's null
+                            if (!appData.currentObraId || !appData.obras[appData.currentObraId]) {
+                                appData.currentObraId = Object.keys(appData.obras)[0];
+                            }
+                            // Update currentProject if needed
+                            if (appData.currentObraId && !appData.obras[appData.currentObraId].projetos[appData.currentProject.name]) {
+                                appData.currentProject = { ...appData.obras[appData.currentObraId].projetos[Object.keys(appData.obras[appData.currentObraId].projetos)[0]] };
+                            }
+
+                        } else {
+                            // Replace all data
+                            appData = importedData;
+                            // Ensure currentObraId is valid after replacement
+                            if (!appData.currentObraId || !appData.obras[appData.currentObraId]) {
+                                appData.currentObraId = Object.keys(appData.obras)[0];
+                            }
+                            // Ensure currentProject is valid after replacement
+                            if (appData.currentObraId && !appData.obras[appData.currentObraId].projetos[appData.currentProject.name]) {
+                                appData.currentProject = { ...appData.obras[appData.currentObraId].projetos[Object.keys(appData.obras[appData.currentObraId].projetos)[0]] };
+                            }
+                        }
+
+                        saveAppData();
+                        renderObraSelector();
+                        renderIndividualParts();
+                        renderKits();
+                        renderCanvasPecas();
+                        updateMaterialList();
+                        updateConferenceProgressUI();
+                        alert('Dados importados com sucesso!');
+                        importModal.classList.add('hidden');
+                        importFileInput.value = '';
+                    } catch (error) {
+                        alert('Erro ao importar dados: ' + error.message);
+                        console.error('Erro ao importar dados:', error);
+                    }
+                };
+                reader.readAsText(file);
+            });
+
+            // Print functionality
+            printProjectBtn.addEventListener('click', () => {
+                const currentProject = getCurrentProject();
+                const currentObra = getCurrentObra();
+                if (!currentProject) {
+                    alert('Nenhum projeto ativo para imprimir.');
+                    return;
+                }
+
+                const printArea = document.getElementById('print-area');
+                const printObraName = document.getElementById('print-obra-name');
+                const printProjectName = document.getElementById('print-project-name');
+                const printCanvasContainer = document.getElementById('print-canvas-container');
+                const printMaterialList = document.getElementById('print-material-list');
+
+                printObraName.textContent = `Obra: ${currentObra.name}`;
+                printProjectName.textContent = `Projeto: ${currentProject.name} (Pavimento: ${currentProject.pavimento}, Pluvial: ${currentProject.sistemaPluvial ? 'Sim' : 'Não'})`;
+
+                // Clone the canvas SVG for printing
+                const canvasSVG = document.getElementById('assembly-canvas');
+                const clonedSVG = canvasSVG.cloneNode(true);
+                clonedSVG.style.width = '100%';
+                clonedSVG.style.height = '100%';
+                clonedSVG.style.border = 'none';
+                printCanvasContainer.innerHTML = '';
+                printCanvasContainer.appendChild(clonedSVG);
+
+                // Populate material list for printing
+                printMaterialList.innerHTML = '';
+                const materials = {};
+                currentProject.pecas.forEach(pecaOnCanvas => {
+                    const pecaDef = appData.pecasIndividuais.find(p => p.id === pecaOnCanvas.id);
+                    if (pecaDef) {
+                        materials[pecaDef.name] = (materials[pecaDef.name] || 0) + 1;
+                    }
+                });
+                for (const name in materials) {
+                    const li = document.createElement('li');
+                    li.textContent = `${name}: ${materials[name]}`;
+                    printMaterialList.appendChild(li);
+                }
+
+                // Open print window
+                const printWindow = window.open('', '_blank');
+                printWindow.document.write('<html><head><title>Relatório de Projeto</title>');
+                printWindow.document.write('<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css">');
+                printWindow.document.write('<style>');
+                printWindow.document.write(`
+                    body { font-family: sans-serif; margin: 20px; }
+                    h1, h2, h3 { color: #333; margin-bottom: 10px; }
+                    #print-canvas-container { border: 1px solid #ccc; margin-bottom: 20px; }
+                    #print-material-list { list-style-type: disc; margin-left: 20px; }
+                    .page-break { page-break-before: always; }
+                `);
+                printWindow.document.write('</style></head><body>');
+                printWindow.document.write(printArea.innerHTML);
+                printWindow.document.write('</body></html>');
+                printWindow.document.close();
+                printWindow.print();
+            });
+
+            // Initial rendering of project selector (after obra selector is rendered)
+            renderProjectSelector();
+        }
+
+    </script>
+</body>
+</html>
+
+
